@@ -215,11 +215,14 @@ function actualFontType(bytes, expectedLength = bytes.length) {
 }
 async function sourceRateLimited(db, userId, scope = 'source') {
   const key = await sha(`studio-${scope}:${userId}`), now = Date.now(), windowMs = 10 * 60 * 1000, limit = 120;
-  const attempt = await db.prepare('SELECT window_start,attempts FROM studio_login_attempts WHERE key=?').bind(key).first();
-  if (attempt && now - attempt.window_start < windowMs && attempt.attempts >= limit) return true;
-  await db.prepare('INSERT INTO studio_login_attempts(key,window_start,attempts) VALUES(?,?,1) ON CONFLICT(key) DO UPDATE SET window_start=CASE WHEN ?-window_start>=? THEN ? ELSE window_start END,attempts=CASE WHEN ?-window_start>=? THEN 1 ELSE attempts+1 END')
-    .bind(key, now, now, windowMs, now, now, windowMs).run();
-  return false;
+  const cutoff = now - windowMs;
+  const result = await db.prepare(`INSERT INTO studio_login_attempts(key,window_start,attempts) VALUES(?,?,1)
+    ON CONFLICT(key) DO UPDATE SET
+      window_start=CASE WHEN window_start<=? THEN excluded.window_start ELSE window_start END,
+      attempts=CASE WHEN window_start<=? THEN 1 ELSE attempts+1 END
+    WHERE window_start<=? OR attempts<?`)
+    .bind(key, now, cutoff, cutoff, cutoff, limit).run();
+  return !result.meta?.changes;
 }
 async function reconcileCreatorMonth(db, id) {
   const month = monthKey();
