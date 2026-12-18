@@ -15,8 +15,8 @@ const MAX_PART_SIZE = 80 * 1024 * 1024;
 const MAX_PARTS = 10000;
 const SESSION_SECONDS = 7 * 86400;
 const DONDON_GUILD_ID = '1523088539510771802';
-const DONDON_ROLE_ID = '1554356055935295498';
-const DEFAULT_GUILD_IDS = `1291925535324110879,1379304008157499423,${DONDON_GUILD_ID}`;
+const DEFAULT_GUILD_IDS = '1291925535324110879,1379304008157499423';
+const DEFAULT_REGISTRATION_CLOSE = Date.parse('2026-12-19T00:00:00+08:00');
 const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/avif', 'image/bmp']);
 const EXTENSIONS = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif', 'image/avif': 'avif', 'image/bmp': 'bmp' };
 const FONT_TYPES = { 'font/ttf': 'ttf', 'font/otf': 'otf', 'font/woff': 'woff', 'font/woff2': 'woff2' };
@@ -42,6 +42,12 @@ const cookie = (token, age = SESSION_SECONDS) => `studio_session=${token}; Path=
 const getCookie = (request, key) => request.headers.get('Cookie')?.split(';').map(s => s.trim()).find(s => s.startsWith(`${key}=`))?.slice(key.length + 1) || '';
 const cleanName = s => String(s || '').replace(/[\r\n/\\<>:"|?*\x00-\x1f]/g, '_').trim().slice(0, 100);
 const plain = s => String(s || '').trim();
+function registrationClosed(env) {
+  const setting = plain(env.STUDIO_REGISTRATION_CLOSED_AT);
+  if (setting === 'open') return false;
+  const scheduled = Date.parse(setting);
+  return Date.now() >= (Number.isFinite(scheduled) ? scheduled : DEFAULT_REGISTRATION_CLOSE);
+}
 const effectiveTier = user => user.is_super ? 'super' : user.tier === 'pikachu' ? 'pikachu' : user.is_dondon ? 'dondon' : 'pichu';
 const safeUser = u => ({ id: u.id, username: u.username, discordId: u.discord_id, discordName: u.discord_name, accountType: u.account_type, tier: effectiveTier(u), storedBytes: u.stored_bytes, monthUploadedBytes: u.month_key === monthKey() ? u.month_uploaded_bytes : 0, monthKey: monthKey(), baseLimit: u.is_dondon ? DONDON_LIMIT : BASE_LIMIT, creatorMonthLimit: CREATOR_MONTH_LIMIT });
 const userFlags = 'EXISTS(SELECT 1 FROM studio_super_users su WHERE su.user_id=u.id) AS is_super, EXISTS(SELECT 1 FROM studio_dondon_users du WHERE du.user_id=u.id) AS is_dondon';
@@ -131,7 +137,7 @@ async function oauthStart(env, request) {
   const state = uid().replaceAll('-', '') + uid().replaceAll('-', '');
   const origin = new URL(request.url).origin;
   const destination = new URL('https://discord.com/oauth2/authorize');
-  destination.search = new URLSearchParams({ client_id: env.DISCORD_CLIENT_ID, response_type: 'code', scope: 'identify guilds guilds.members.read', redirect_uri: `${origin}/api/studio/oauth/callback`, state }).toString();
+  destination.search = new URLSearchParams({ client_id: env.DISCORD_CLIENT_ID, response_type: 'code', scope: 'identify guilds', redirect_uri: `${origin}/api/studio/oauth/callback`, state }).toString();
   return redirectWithCookie(destination.toString(), 'studio_oauth_state', state);
 }
 async function oauthCallback(env, db, request) {
@@ -155,19 +161,12 @@ async function oauthCallback(env, db, request) {
   const me = await meRes.json();
   const guilds = await guildsRes.json();
   const allowed = new Set(plain(env.DISCORD_GUILD_IDS || DEFAULT_GUILD_IDS).split(',').map(x => x.trim()).filter(Boolean));
+  allowed.add(DONDON_GUILD_ID);
   if (!Array.isArray(guilds) || !guilds.some(g => allowed.has(g.id))) return new Response(null, { status: 302, headers: { Location: '/studio/?error=not_member', 'Cache-Control': 'no-store' } });
-  let hasDondonRole = false;
-  if (guilds.some(guild => guild.id === DONDON_GUILD_ID)) {
-    const memberResponse = await fetch(`https://discord.com/api/v10/users/@me/guilds/${DONDON_GUILD_ID}/member`, { headers });
-    if (!memberResponse.ok && memberResponse.status !== 404) return fail('Discord 身份组读取失败，请重新授权登录', 502);
-    if (memberResponse.ok) {
-      const member = await memberResponse.json();
-      if (!Array.isArray(member.roles)) return fail('Discord 身份组信息无效，请重试', 502);
-      hasDondonRole = member.roles.includes(DONDON_ROLE_ID);
-    }
-  }
+  const isDondonMember = guilds.some(guild => guild.id === DONDON_GUILD_ID);
   let user = await db.prepare('SELECT * FROM studio_users WHERE discord_id=?').bind(me.id).first();
   if (!user) {
+    if (registrationClosed(env)) return redirectWithCookie('/studio/?error=registration_closed', 'studio_oauth_state', '', 0);
     const id = uid();
     await db.prepare("INSERT INTO studio_users(id,discord_id,discord_name,account_type,tier) VALUES(?,?,?,'discord','pichu')").bind(id, me.id, me.global_name || me.username || me.id).run();
     user = await db.prepare('SELECT * FROM studio_users WHERE id=?').bind(id).first();
@@ -176,7 +175,7 @@ async function oauthCallback(env, db, request) {
     await db.prepare('UPDATE studio_users SET discord_name=? WHERE id=?').bind(me.global_name || me.username || me.id, user.id).run();
   }
   if (user.disabled) return fail('此账号已停用', 403);
-  if (hasDondonRole) await db.prepare('INSERT OR IGNORE INTO studio_dondon_users(user_id) VALUES(?)').bind(user.id).run();
+  if (isDondonMember) await db.prepare('INSERT OR IGNORE INTO studio_dondon_users(user_id) VALUES(?)').bind(user.id).run();
   const sessionToken = uid() + uid();
   await db.prepare('INSERT INTO studio_sessions(token_hash,user_id,expires_at) VALUES(?,?,?)').bind(await sha(sessionToken), user.id, Date.now() + SESSION_SECONDS * 1000).run();
   const h = new Headers({ Location: '/studio/', 'Cache-Control': 'no-store' });
@@ -721,7 +720,11 @@ export async function onRequest(context) {
   if (method !== 'GET' && !safeOrigin(request)) return fail('请求来源无效', 403);
   try {
     const db = dbOf(env);
-    if (route === 'config' && method === 'GET') return json({ discordEnabled: !!(env.DISCORD_CLIENT_ID && env.DISCORD_CLIENT_SECRET), maxFileBytes: SINGLE_FILE_LIMIT });
+    if (route === 'config' && method === 'GET') return json({
+      discordEnabled: !!(env.DISCORD_CLIENT_ID && env.DISCORD_CLIENT_SECRET),
+      registrationClosed: registrationClosed(env),
+      maxFileBytes: SINGLE_FILE_LIMIT
+    });
     if (route === 'announcement' && method === 'GET') return json({ announcement: await readAnnouncement(env) });
     if (route === 'oauth/start' && method === 'GET') return oauthStart(env, request);
     if (route === 'oauth/callback' && method === 'GET') return await oauthCallback(env, db, request);
