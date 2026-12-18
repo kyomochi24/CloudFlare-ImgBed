@@ -12,8 +12,9 @@
   <link rel="stylesheet" href="/studio/tools.css?v=display1">
   <link rel="stylesheet" href="/studio/candy.css?v=display1">
   <link rel="stylesheet" href="/studio/music.css?v=display1">
+  <link rel="stylesheet" href="/studio/video-gif.css?v=1">
   <link rel="stylesheet" href="/studio/workshop/display-settings.css?v=2">
-  <script src="/studio/app.js?v=20261218registration" type="module"></script>
+  <script src="/studio/app.js?v=20261218gif" type="module"></script>
 </head>
 <body>
   <picture class="site-wallpaper" aria-hidden="true"><source media="(max-width: 820px)" srcset="https://771553.xyz/file/1790000025921_9c1668d8be042af7b0d0fdea1b4c1c20.jpg"><img src="https://771553.xyz/file/1789999968170_%E5%BE%AE%E4%BF%A1%E5%9B%BE%E7%89%87_20260921221136_547_164.jpg" alt="" referrerpolicy="no-referrer"></picture>
@@ -66,6 +67,31 @@
           <div id="video-result" class="video-result" hidden><strong id="video-output-name"></strong><audio id="video-audio" controls preload="metadata" aria-label="转换后的 MP3 试听"></audio><div class="video-actions"><a id="video-download" download>↓ 下载 MP3</a><button id="video-save" type="button">＋ 保存到当前相册</button></div></div>
           <p id="video-status" class="music-status" role="status" aria-live="polite">视频在当前设备转换，仅保存时上传 MP3。</p><p class="music-footnote">手机处理较大的视频可能较慢。<a href="/studio/vendor/ffmpeg/NOTICE.md" target="_blank" rel="noopener">转换工具来源</a></p>
         </div></details>
+        <details class="video-mp3" id="video-gif">
+          <summary>▹ 视频转 GIF <small>可自动去背景</small></summary>
+          <div class="video-mp3-body">
+            <p>从本地视频截取一段，生成循环 GIF。支持浏览器可解码的 MP4、MOV、M4V、WebM，最大 50 MB。</p>
+            <label class="video-file"><span>＋ 选择视频</span><small id="gif-filename">选择一个本地视频</small><input id="gif-input" type="file" accept=".mp4,.mov,.m4v,.webm" aria-label="选择要转换为 GIF 的视频" hidden></label>
+            <fieldset id="gif-options" class="gif-options">
+              <legend>GIF 设置</legend>
+              <div class="gif-fields">
+                <label>起始秒数<input id="gif-start" type="number" min="0" step="0.1" value="0" required></label>
+                <label>片段秒数<input id="gif-length" type="number" min="0.5" max="8" step="0.1" value="4" required></label>
+                <label>最长边<select id="gif-size"><option value="240">240 px</option><option value="320" selected>320 px</option><option value="480">480 px</option></select></label>
+                <label>帧率<select id="gif-fps"><option value="4">4 帧/秒</option><option value="6" selected>6 帧/秒</option><option value="10">10 帧/秒</option></select></label>
+              </div>
+              <label class="gif-transparent"><input id="gif-transparent" type="checkbox"> 自动去背景，导出透明 GIF</label>
+              <small id="gif-limit"></small>
+            </fieldset>
+            <div class="video-actions"><button id="gif-convert" type="button" disabled>生成 GIF</button><button id="gif-cancel" type="button" hidden>取消转换</button></div>
+            <progress id="gif-progress" max="100" value="0" aria-label="GIF 转换进度" hidden></progress>
+            <div id="gif-result" class="video-result" hidden>
+              <img id="gif-preview" class="gif-preview" alt="生成的 GIF 预览">
+              <div class="video-actions"><a id="gif-download" download>↓ 下载 GIF</a><button id="gif-save" type="button">＋ 保存到当前相册</button></div>
+            </div>
+            <p id="gif-status" class="music-status" role="status" aria-live="polite"></p>
+          </div>
+        </details>
         <p id="music-status" class="music-status" role="status" aria-live="polite">正在检查音乐服务…</p><p class="music-footnote">MP3 每首最多 25 MB，计入账号存储额度。部分歌曲可能没有可用音源；保存前请确认音频内容及使用许可。</p>
       </section>
 

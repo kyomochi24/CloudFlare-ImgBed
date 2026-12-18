@@ -1,4 +1,5 @@
 import { initMusic } from './music.js?v=20261106video1';
+import { initVideoGif } from './video-gif.js?v=20261218gif';
 import { imageLinks, replaceLinks, renameTheme } from './theme-utils.js?v=20261015a';
 import { initStudioTools } from './tools.js?v=20260922j';
 import { initCandy } from './candy.js?v=20261106bottom1';
@@ -100,6 +101,21 @@ import { initFontTool } from './font-tool.js?v=20260928-font3';
   const studioTools = initStudioTools({ api, state, refreshProfile, refreshAlbums, notice });
   initFontTool({ api, state, refreshProfile, refreshAlbums, refreshFiles, notice });
   const music = initMusic({ api, state, refreshProfile, refreshAlbums, notice });
+  const videoGif = initVideoGif({
+    root: $('video-gif'),
+    async claimCutout() {
+      await api('cutout/claim', jsonOptions({ count: 1 }));
+      studioTools.refreshQuota().catch(() => {});
+    },
+    async upload(file) {
+      if (!state.albumId) throw new Error('请先创建或选择一个相册。');
+      const form = new FormData();
+      form.set('albumId', state.albumId);
+      form.set('file', file);
+      await api('files', { method: 'POST', body: form });
+      await Promise.allSettled([refreshProfile(), refreshAlbums()]);
+    }
+  });
   const candy = initCandy({ api, state, refreshProfile, refreshAlbums, notice });
   async function refreshAlbums() {
     const data = await api('albums'); state.albums = data.albums;
@@ -171,7 +187,7 @@ import { initFontTool } from './font-tool.js?v=20260928-font3';
     if (state.user) { try { await candy.refreshQuota(); } catch (error) { $('candy-quota').textContent = `改色功能尚未就绪：${error.message}，请先执行 D1 迁移`; } await candy.refreshDrafts(); }
   }
   $('local-login').addEventListener('submit', async event => { event.preventDefault(); const formElement = event.currentTarget; const b = formElement.querySelector('button'); b.disabled = true; try { const form = new FormData(formElement); const data = await api('login', jsonOptions({ username: form.get('username'), password: form.get('password') })); state.user = data.user; await refreshProfile(); await refreshAlbums(); await music.refresh(); await studioTools.refreshQuota(); await candy.refreshQuota(); await candy.refreshDrafts(); formElement.reset(); notice('欢迎回家 ♡'); } catch (e) { notice(e.message, true); } finally { b.disabled = false; } });
-  $('logout').addEventListener('click', async () => { try { await api('logout', { method: 'POST' }); state.user = null; music.reset(); showMember(); notice('下次再来玩呀 ♡'); } catch (e) { notice(e.message, true); } });
+  $('logout').addEventListener('click', async () => { try { await api('logout', { method: 'POST' }); state.user = null; music.reset(); videoGif.reset(); showMember(); notice('下次再来玩呀 ♡'); } catch (e) { notice(e.message, true); } });
   $('new-album').addEventListener('click', () => $('album-dialog').showModal());
   $('announcement-open').addEventListener('click', () => $('announcement-dialog').showModal());
   $('announcement-close').addEventListener('click', () => $('announcement-dialog').close());
