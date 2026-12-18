@@ -145,8 +145,26 @@ import { initFontTool } from './font-tool.js?v=20260928-font3';
   }
   async function start() {
     try { await loadAnnouncement(); } catch { /* The rest of the site remains usable if news is unavailable. */ }
-    try { const c = await api('config'); $('discord-login').classList.toggle('disabled', !c.discordEnabled); $('discord-login').href = c.discordEnabled ? '/api/studio/oauth/start' : '#'; $('discord-hint').textContent = c.discordEnabled ? '请先加入管理员指定的 Discord 社区。' : '站长尚未填写 Discord 应用和社区 ID；可使用管理员发放的账号。'; } catch (e) { $('discord-hint').textContent = e.message; }
-    const error = new URLSearchParams(location.search).get('error'); if (error === 'not_member') { notice('这个 Discord 账号尚未加入指定社区，暂时不能登录。', true); history.replaceState(null, '', '/studio/'); }
+    try {
+      const config = await api('config');
+      const discordLogin = $('discord-login');
+      discordLogin.classList.toggle('disabled', !config.discordEnabled);
+      discordLogin.href = config.discordEnabled ? '/api/studio/oauth/start' : '#';
+      $('discord-hint').textContent = config.registrationClosed
+        ? '维护期间暂停新用户注册，已注册用户可以正常登录和使用。'
+        : config.discordEnabled
+          ? '请先加入管理员指定的 Discord 社区。'
+          : 'Discord 登录暂不可用，可使用管理员发放的账号。';
+    } catch (error) { $('discord-hint').textContent = error.message; }
+    const loginErrors = {
+      not_member: '这个 Discord 账号尚未加入指定社区，暂时不能登录。',
+      registration_closed: '图床维护中，新用户注册暂时关闭。已注册用户可正常使用。'
+    };
+    const loginError = new URLSearchParams(location.search).get('error');
+    if (Object.hasOwn(loginErrors, loginError)) {
+      notice(loginErrors[loginError], true);
+      history.replaceState(null, '', '/studio/');
+    }
     try { await refreshProfile(); await refreshAlbums(); } catch { state.user = null; showMember(); }
     if (state.user) await music.refresh();
     if (state.user) try { await studioTools.refreshQuota(); } catch (error) { $('cutout-quota').textContent = error.message; }
