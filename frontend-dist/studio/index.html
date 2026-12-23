@@ -14,8 +14,8 @@
   <link rel="stylesheet" href="/studio/music.css?v=display1">
   <link rel="stylesheet" href="/studio/video-gif.css?v=1">
   <link rel="stylesheet" href="/studio/workshop/display-settings.css?v=2">
-  <link rel="stylesheet" href="/studio/asset-tools.css?v=1">
-  <script src="/studio/app.js?v=assettools1" type="module"></script>
+  <link rel="stylesheet" href="/studio/asset-tools.css?v=2">
+  <script src="/studio/app.js?v=assettools2" type="module"></script>
 </head>
 <body>
   <picture class="site-wallpaper" aria-hidden="true"><source media="(max-width: 820px)" srcset="https://771553.xyz/file/1790000025921_9c1668d8be042af7b0d0fdea1b4c1c20.jpg"><img src="https://771553.xyz/file/1789999968170_%E5%BE%AE%E4%BF%A1%E5%9B%BE%E7%89%87_20260921221136_547_164.jpg" alt="" referrerpolicy="no-referrer"></picture>
@@ -62,6 +62,7 @@
               <label>去背阈值<input id="sheet-tolerance" type="number" min="1" max="100" value="18" required></label>
             </div>
             <label><input id="sheet-remove" type="checkbox" checked> 去除与边缘底色接近的区域，导出透明 PNG</label>
+            <label id="sheet-isolate-option" class="sheet-isolate"><input id="sheet-isolate" type="checkbox" checked> 自动清理串边（仅自动识别模式）</label>
             <p class="hint">识别阈值越低，越容易圈到浅色素材。去背阈值越高，去掉的底色越多。</p>
             <div class="sheet-preview"><img id="sheet-photo" alt="素材识别框预览"><div id="sheet-boxes" aria-hidden="true"></div></div>
             <div class="tool-actions"><button id="sheet-scan" class="button secondary" type="button">重新扫描</button><button id="sheet-generate" class="button primary" type="button" disabled>生成素材 PNG</button></div>
@@ -71,6 +72,17 @@
             <span id="sheet-count" aria-live="polite"></span><button id="sheet-all" class="drawer-button" type="button">全选</button><button id="sheet-none" class="drawer-button" type="button">取消全选</button><button id="sheet-save" class="button primary" type="button">保存选中素材</button>
           </div>
           <div id="sheet-results" class="sheet-results"></div>
+          <dialog id="sheet-retouch" class="sheet-retouch">
+            <h3>手动擦边</h3>
+            <p class="hint" role="status"></p>
+            <canvas aria-label="用于擦除杂边的透明素材预览"></canvas>
+            <div class="asset-fields"><label>橡皮大小<input type="range" min="2" max="96" value="18" data-brush></label></div>
+            <div class="tool-actions">
+              <button type="button" class="drawer-button" data-undo disabled>撤销上一笔</button>
+              <button type="button" class="drawer-button" data-cancel>取消</button>
+              <button type="button" class="button primary" data-apply disabled>应用擦边</button>
+            </div>
+          </dialog>
         </fieldset>
       </details></section>
       <details class="card asset-tool" id="image-upscale">

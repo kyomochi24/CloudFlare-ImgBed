@@ -55,6 +55,7 @@ function visitRegion(width, height, seen, queue, start, accepts) {
 export function detectRegions(image, sensitivity, paper = paperColor(image)) {
   const { data, width, height } = image;
   const seen = new Uint8Array(width * height);
+  const labels = new Uint32Array(seen.length);
   const queue = new Uint32Array(seen.length);
   const regions = [];
   const foreground = index => !isPaper(data, index * 4, paper, sensitivity);
@@ -70,14 +71,34 @@ export function detectRegions(image, sensitivity, paper = paperColor(image)) {
       top = Math.min(top, y); bottom = Math.max(bottom, y);
     }
     if (right - left < 4 || bottom - top < 4) continue;
+    const id = i + 1;
+    for (let j = 0; j < count; j++) labels[queue[j]] = id;
     const x = Math.max(0, left - 3), y = Math.max(0, top - 3);
-    regions.push({ x, y, width: Math.min(width, right + 4) - x, height: Math.min(height, bottom + 4) - y, count });
+    regions.push({ id, x, y, width: Math.min(width, right + 4) - x, height: Math.min(height, bottom + 4) - y, count });
   }
   const candidates = regions.sort((a, b) => b.count - a.count).slice(0, 100);
-  return candidates.filter((box, i) => !candidates.slice(0, i).some(other =>
+  const boxes = candidates.filter((box, i) => !candidates.slice(0, i).some(other =>
     box.x >= other.x && box.y >= other.y &&
     box.x + box.width <= other.x + other.width && box.y + box.height <= other.y + other.height
   )).slice(0, 48).sort((a, b) => a.y - b.y || a.x - b.x);
+  return { boxes, labels };
+}
+
+// A crop rectangle may include pixels from another detected object. Use the
+// sheet-wide labels so we can remove only neighbors, leaving unlabelled details.
+export function removeNeighborPixels(pixels, box, scan, sourceWidth, sourceHeight) {
+  if (!scan || !box.id) return;
+  const { labels, detected, width, height } = scan;
+  for (let y = 0; y < pixels.height; y++) {
+    const row = Math.min(height - 1, Math.floor((box.y + y + .5) * height / sourceHeight)) * width;
+    for (let x = 0; x < pixels.width; x++) {
+      const color = (y * pixels.width + x) * 4;
+      if (!pixels.data[color + 3]) continue;
+      const col = Math.min(width - 1, Math.floor((box.x + x + .5) * width / sourceWidth));
+      const id = labels[row + col];
+      if (id !== box.id && detected.has(id)) pixels.data[color + 3] = 0;
+    }
+  }
 }
 
 export function erasePaper(image, paper, sensitivity) {
@@ -133,9 +154,103 @@ async function readImage(file) {
   return bitmap;
 }
 
+function initRetouch(dialog, apply) {
+  const canvas = dialog.querySelector('canvas');
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  const brush = dialog.querySelector('[data-brush]');
+  const undo = dialog.querySelector('[data-undo]');
+  const save = dialog.querySelector('[data-apply]');
+  const status = dialog.querySelector('[role="status"]');
+  let result, previous, pointer, last, revision = 0, encoding = false;
+  function position(event) {
+    const rect = canvas.getBoundingClientRect();
+    return { x: (event.clientX - rect.left) * canvas.width / rect.width,
+      y: (event.clientY - rect.top) * canvas.height / rect.height };
+  }
+  function stroke(from, to) {
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.lineCap = 'round';
+    ctx.lineWidth = Number(brush.value);
+    ctx.beginPath();
+    ctx.moveTo(from.x, from.y);
+    ctx.lineTo(to.x + .01, to.y);
+    ctx.stroke();
+    ctx.globalCompositeOperation = 'source-over';
+    save.disabled = false;
+  }
+  canvas.addEventListener('pointerdown', event => {
+    if (!result || encoding || pointer !== undefined || event.button !== 0) return;
+    previous = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    undo.disabled = false;
+    pointer = event.pointerId;
+    canvas.setPointerCapture(pointer);
+    last = position(event);
+    stroke(last, last);
+  });
+  canvas.addEventListener('pointermove', event => {
+    if (event.pointerId !== pointer) return;
+    const next = position(event);
+    stroke(last, next);
+    last = next;
+  });
+  canvas.addEventListener('lostpointercapture', () => { pointer = undefined; });
+  undo.addEventListener('click', () => {
+    if (!previous || encoding || pointer !== undefined) return;
+    ctx.putImageData(previous, 0, 0);
+    previous = undefined;
+    undo.disabled = true;
+  });
+  dialog.querySelector('[data-cancel]').addEventListener('click', () => dialog.close());
+  dialog.addEventListener('close', () => {
+    revision++;
+    encoding = false;
+    canvas.width = 0;
+    result = previous = pointer = undefined;
+  });
+  save.addEventListener('click', async () => {
+    if (!result || pointer !== undefined || save.disabled) return;
+    const current = revision;
+    encoding = true;
+    save.disabled = true;
+    try {
+      const blob = await png(canvas);
+      if (current !== revision || !dialog.open) return;
+      apply(result, blob);
+      dialog.close();
+    } catch (error) {
+      if (current !== revision) return;
+      status.textContent = error.message;
+      encoding = false;
+      save.disabled = false;
+    }
+  });
+  return {
+    async open(next) {
+      if (dialog.open) return;
+      const current = ++revision;
+      status.textContent = '正在加载素材…';
+      undo.disabled = save.disabled = true;
+      dialog.showModal();
+      try {
+        const image = await createImageBitmap(next.blob);
+        try {
+          if (current !== revision || !dialog.open) return;
+          canvas.width = image.width;
+          canvas.height = image.height;
+          ctx.drawImage(image, 0, 0);
+          result = next;
+          status.textContent = '用手指或鼠标擦掉多余部分。可以撤销上一笔。';
+        } finally { image.close(); }
+      } catch (error) {
+        if (current === revision) status.textContent = error.message;
+      }
+    }
+  };
+}
+
 export function initSheetCutout({ root, upload, claim, albumId, refreshed }) {
   const $ = id => root.querySelector(`#sheet-${id}`);
-  let bitmap, sourceUrl, name, analysis, paper, boxes = [], results = [], busy = false, charged = false, revision = 0;
+  let bitmap, sourceUrl, name, analysis, paper, regions, boxes = [], results = [], busy = false, charged = false, revision = 0;
   const say = text => { $('status').textContent = text; };
   function clearResults() {
     for (const result of results) URL.revokeObjectURL(result.url);
@@ -160,7 +275,8 @@ export function initSheetCutout({ root, upload, claim, albumId, refreshed }) {
     revision++;
     bitmap?.close();
     if (sourceUrl) URL.revokeObjectURL(sourceUrl);
-    bitmap = sourceUrl = analysis = undefined;
+    bitmap = sourceUrl = analysis = regions = undefined;
+    if ($('retouch').open) $('retouch').close();
     boxes = []; busy = charged = false;
     root.disabled = false;
     $('photo').removeAttribute('src');
@@ -172,6 +288,7 @@ export function initSheetCutout({ root, upload, claim, albumId, refreshed }) {
   function scan() {
     if (!bitmap || busy) return;
     clearResults();
+    regions = undefined;
     if ($('mode').value === 'grid') {
       const rows = $('rows').valueAsNumber, cols = $('cols').valueAsNumber;
       if (![rows, cols].every(n => Number.isInteger(n) && n >= 1 && n <= 12) ||
@@ -192,10 +309,12 @@ export function initSheetCutout({ root, upload, claim, albumId, refreshed }) {
         renderBoxes();
         return say('请填写 1–100 的识别阈值。');
       }
-      boxes = detectRegions(analysis, threshold, paper).map(box => {
+      const detected = detectRegions(analysis, threshold, paper);
+      regions = { labels: detected.labels, detected: new Set(detected.boxes.map(box => box.id)), width: analysis.width, height: analysis.height };
+      boxes = detected.boxes.map(box => {
         const x = Math.floor(box.x * bitmap.width / analysis.width);
         const y = Math.floor(box.y * bitmap.height / analysis.height);
-        return { x, y, width: Math.ceil((box.x + box.width) * bitmap.width / analysis.width) - x,
+        return { id: box.id, x, y, width: Math.ceil((box.x + box.width) * bitmap.width / analysis.width) - x,
           height: Math.ceil((box.y + box.height) * bitmap.height / analysis.height) - y };
       });
     }
@@ -231,6 +350,7 @@ export function initSheetCutout({ root, upload, claim, albumId, refreshed }) {
   $('mode').addEventListener('change', () => {
     $('grid').hidden = $('mode').value !== 'grid';
     $('auto').hidden = !$('grid').hidden;
+    $('isolate-option').hidden = !$('grid').hidden;
     scan();
   });
   for (const id of ['rows', 'cols', 'sensitivity']) $(id).addEventListener('input', () => {
@@ -245,6 +365,14 @@ export function initSheetCutout({ root, upload, claim, albumId, refreshed }) {
     $('count').textContent = `已选 ${selected.length} / ${results.length} 张`;
     $('save').disabled = !selected.some(result => !result.saved);
   }
+  const editor = initRetouch($('retouch'), (result, blob) => {
+    URL.revokeObjectURL(result.url);
+    result.blob = blob;
+    result.url = URL.createObjectURL(blob);
+    result.photo.src = result.link.href = result.url;
+    result.saved = false;
+    syncSelection();
+  });
   $('generate').addEventListener('click', async () => {
     if (busy || !bitmap || !boxes.length) return;
     if ($('remove').checked && (!$('tolerance').checkValidity() || !Number.isFinite($('tolerance').valueAsNumber))) {
@@ -262,9 +390,12 @@ export function initSheetCutout({ root, upload, claim, albumId, refreshed }) {
         const canvas = canvasFor(box.width, box.height);
         const ctx = canvas.getContext('2d', { willReadFrequently: true });
         ctx.drawImage(bitmap, box.x, box.y, box.width, box.height, 0, 0, box.width, box.height);
-        if ($('remove').checked && paper) {
+        const removePaper = $('remove').checked && paper;
+        const isolate = $('isolate').checked && regions && box.id;
+        if (removePaper || isolate) {
           const pixels = ctx.getImageData(0, 0, box.width, box.height);
-          erasePaper(pixels, paper, $('tolerance').valueAsNumber);
+          if (removePaper) erasePaper(pixels, paper, $('tolerance').valueAsNumber);
+          if (isolate) removeNeighborPixels(pixels, box, regions, bitmap.width, bitmap.height);
           ctx.putImageData(pixels, 0, 0);
         }
         const blob = await png(canvas);
@@ -279,9 +410,12 @@ export function initSheetCutout({ root, upload, claim, albumId, refreshed }) {
         const link = Object.assign(document.createElement('a'), { href: url, download: filename, textContent: '下载 PNG' });
         label.append(select, ` ${box.width} × ${box.height}`);
         select.addEventListener('change', syncSelection);
-        card.append(photo, label, link);
+        const edit = Object.assign(document.createElement('button'), { type: 'button', className: 'drawer-button', textContent: '手动擦边' });
+        const result = { blob, url, filename, select, photo, link };
+        edit.addEventListener('click', () => { if (!busy) editor.open(result); });
+        card.append(photo, label, edit, link);
         $('results').append(card);
-        results.push({ blob, url, filename, select });
+        results.push(result);
       }
       say('素材已生成。可以单张下载，或把勾选的素材存到当前相册。');
     } catch (error) { if (current === revision) say(error.message); }

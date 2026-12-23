@@ -1,6 +1,6 @@
 import { initMusic } from './music.js?v=20261106video1';
 import { initVideoGif } from './video-gif.js?v=20261218gif';
-import { initSheetCutout, initUpscale } from './asset-tools.js?v=1';
+import { initSheetCutout, initUpscale } from './asset-tools.js?v=2';
 import { initThemeHealth } from './theme-health.js?v=1';
 import { imageLinks, replaceLinks, renameTheme } from './theme-utils.js?v=20261015a';
 import { initStudioTools } from './tools.js?v=20260922j';
