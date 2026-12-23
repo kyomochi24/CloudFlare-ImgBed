@@ -1,5 +1,7 @@
 import { initMusic } from './music.js?v=20261106video1';
 import { initVideoGif } from './video-gif.js?v=20261218gif';
+import { initSheetCutout, initUpscale } from './asset-tools.js?v=1';
+import { initThemeHealth } from './theme-health.js?v=1';
 import { imageLinks, replaceLinks, renameTheme } from './theme-utils.js?v=20261015a';
 import { initStudioTools } from './tools.js?v=20260922j';
 import { initCandy } from './candy.js?v=20261106bottom1';
@@ -99,6 +101,30 @@ import { initFontTool } from './font-tool.js?v=20260928-font3';
   }
   async function refreshProfile() { const data = await api('me'); state.user = data.user; state.application = data.application; renderProfile(); showMember(); }
   const studioTools = initStudioTools({ api, state, refreshProfile, refreshAlbums, notice });
+  async function saveAsset(blob, name, albumId = state.albumId) {
+    if (!albumId) throw new Error('请先选择一个相册。');
+    if (blob.size > 25 * 1048576) throw new Error('PNG 超过单张 25 MB，可以下载到本机。');
+    const form = new FormData();
+    form.set('albumId', albumId);
+    form.set('file', blob, name);
+    await api('files', { method: 'POST', body: form });
+  }
+  const refreshAssets = () => Promise.allSettled([refreshProfile(), refreshAlbums()]);
+  const sheet = initSheetCutout({
+    root: $('sheet-cutout').querySelector('fieldset'),
+    upload: saveAsset,
+    albumId: () => state.albumId,
+    refreshed: refreshAssets,
+    async claim() {
+      await api('cutout/claim', jsonOptions({ count: 1 }));
+      studioTools.refreshQuota().catch(() => {});
+    }
+  });
+  const upscale = initUpscale({ root: $('image-upscale').querySelector('fieldset'), async upload(blob, name) {
+    await saveAsset(blob, name);
+    await refreshAssets();
+  } });
+  const themeHealth = initThemeHealth($('theme-health'));
   initFontTool({ api, state, refreshProfile, refreshAlbums, refreshFiles, notice });
   const music = initMusic({ api, state, refreshProfile, refreshAlbums, notice });
   const videoGif = initVideoGif({
@@ -187,7 +213,7 @@ import { initFontTool } from './font-tool.js?v=20260928-font3';
     if (state.user) { try { await candy.refreshQuota(); } catch (error) { $('candy-quota').textContent = `改色功能尚未就绪：${error.message}，请先执行 D1 迁移`; } await candy.refreshDrafts(); }
   }
   $('local-login').addEventListener('submit', async event => { event.preventDefault(); const formElement = event.currentTarget; const b = formElement.querySelector('button'); b.disabled = true; try { const form = new FormData(formElement); const data = await api('login', jsonOptions({ username: form.get('username'), password: form.get('password') })); state.user = data.user; await refreshProfile(); await refreshAlbums(); await music.refresh(); await studioTools.refreshQuota(); await candy.refreshQuota(); await candy.refreshDrafts(); formElement.reset(); notice('欢迎回家 ♡'); } catch (e) { notice(e.message, true); } finally { b.disabled = false; } });
-  $('logout').addEventListener('click', async () => { try { await api('logout', { method: 'POST' }); state.user = null; music.reset(); videoGif.reset(); showMember(); notice('下次再来玩呀 ♡'); } catch (e) { notice(e.message, true); } });
+  $('logout').addEventListener('click', async () => { try { await api('logout', { method: 'POST' }); state.user = null; music.reset(); videoGif.reset(); sheet.reset(); upscale.reset(); themeHealth.reset(); showMember(); notice('下次再来玩呀 ♡'); } catch (e) { notice(e.message, true); } });
   $('new-album').addEventListener('click', () => $('album-dialog').showModal());
   $('announcement-open').addEventListener('click', () => $('announcement-dialog').showModal());
   $('announcement-close').addEventListener('click', () => $('announcement-dialog').close());
@@ -415,11 +441,13 @@ import { initFontTool } from './font-tool.js?v=20260928-font3';
     try { const raw = await file.text(); state.links = imageLinks(raw); const theme = JSON.parse(raw); if (!theme || typeof theme !== 'object' || Array.isArray(theme)) throw new Error('Invalid theme'); state.rawJson = raw; state.jsonName = file.name; state.themeTitle = (typeof theme.name === 'string' ? theme.name.trim() : '') || file.name.replace(/\.json$/i, ''); state.importAlbumId = ''; state.replacements.clear(); $('json-file-name').textContent = file.name; $('json-output-name').value = `${state.themeTitle}-已搬家`; $('json-output-name').disabled = false; $('theme-results').classList.remove('hidden'); $('theme-count').textContent = `发现 ${state.links.length} 条不同的图片链接`;
       $('theme-links').innerHTML = state.links.map((url, i) => `<div class="link-row" id="link-${i}">${escapeHtml(url)}</div>`).join('') || '<div class="hint">没有识别到带图片扩展名的链接。</div>';
       $('theme-progress').textContent = '图片不会被压缩。搬运前请确认你有权保存这些图片。'; $('import-all').disabled = state.links.length === 0; $('download-json').disabled = true; $('clear-json').disabled = false;
+      themeHealth.reset(raw, file.name);
     } catch { notice('JSON 文件格式不正确，无法解析', true); }
   }
   $('json-input').addEventListener('change', event => { loadJson(event.target.files[0]); event.target.value = ''; });
   $('clear-json').addEventListener('click', () => { if (state.importing) return; state.links = []; state.rawJson = ''; state.jsonName = ''; state.themeTitle = ''; state.importAlbumId = ''; state.replacements.clear(); $('json-input').value = ''; $('json-file-name').textContent = '还没有选择文件'; $('json-output-name').value = ''; $('json-output-name').disabled = true; $('theme-results').classList.add('hidden'); $('theme-links').replaceChildren(); $('theme-count').textContent = ''; $('theme-progress').textContent = ''; $('import-all').disabled = true; $('download-json').disabled = true; $('clear-json').disabled = true; });
   $('json-drop').addEventListener('dragover', event => { event.preventDefault(); event.currentTarget.style.background = '#f9dae7'; });
+  $('clear-json').addEventListener('click', () => { if (!state.importing) themeHealth.reset(); });
   $('json-drop').addEventListener('dragleave', event => { event.currentTarget.style.background = ''; });
   $('json-drop').addEventListener('drop', event => { event.preventDefault(); event.currentTarget.style.background = ''; loadJson(event.dataTransfer.files[0]); });
   $('import-all').addEventListener('click', async () => {
